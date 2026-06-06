@@ -1,0 +1,35 @@
+FROM ghcr.io/nvidia-ai-iot/vllm:r38.3-arm64-sbsa-cu130-24.04
+
+SHELL ["/bin/bash", "-lc"]
+
+ENV TORCH_CUDA_ARCH_LIST="11.0a"
+ENV VLLM_INSTALL_PUNICA_KERNELS=0
+ENV MAX_JOBS=8
+ENV SETUPTOOLS_SCM_PRETEND_VERSION=0.16.2
+
+RUN set -euo pipefail && \
+    unset PIP_CONSTRAINT PIP_APPEND_CONSTRAINT PIP_INDEX_URL PIP_EXTRA_INDEX_URL PIP_TRUSTED_HOST && \
+    apt-get update -qq && \
+    apt-get install -y -qq git build-essential cmake ninja-build && \
+    python3 -c "import torch; print('Protecting torch:', torch.__version__, 'cuda:', torch.version.cuda)" && \
+    python3 -m pip install -U "setuptools<81" "protobuf==5.29.6" && \
+    python3 -m pip uninstall -y flashinfer-python flashinfer-cubin flashinfer-jit-cache 2>/dev/null || true && \
+    rm -rf /tmp/vllm && \
+    git clone --depth=1 https://github.com/vllm-project/vllm.git /tmp/vllm
+
+WORKDIR /tmp/vllm
+
+RUN set -euo pipefail && \
+    unset PIP_CONSTRAINT PIP_APPEND_CONSTRAINT PIP_INDEX_URL PIP_EXTRA_INDEX_URL PIP_TRUSTED_HOST && \
+    python3 -m pip install ninja packaging "setuptools<81" setuptools-scm && \
+    grep -v "^torch" requirements/build.txt | grep -v "^torchvision" | grep -v "^torchaudio" > /tmp/build_nodeps.txt && \
+    python3 -m pip install -r /tmp/build_nodeps.txt || true && \
+    python3 -m pip install --no-build-isolation --no-deps -e . && \
+    python3 -c "import torch; v=torch.__version__; assert 'cpu' not in v, 'FATAL: CPU torch: '+v; print('torch protected:', v, 'cuda:', torch.version.cuda)" && \
+    python3 -m pip install flashinfer-python==0.6.3 flashinfer-cubin==0.6.3 && \
+    python3 -m pip install compressed-tensors "mistral-common[image]>=1.9.1" opencv-python-headless opentelemetry-api opentelemetry-sdk opentelemetry-exporter-otlp "protobuf==5.29.6" && \
+    python3 -m pip install "transformers==5.2.0" && \
+    python3 -c "import torch; print('final torch:', torch.__version__, 'cuda:', torch.version.cuda)" && \
+    python3 -c "import torchvision; print('torchvision:', torchvision.__version__)" && \
+    python3 -c "import transformers; print('transformers:', transformers.__version__)" && \
+    python3 -c "import vllm; print('vllm:', vllm.__version__)"
